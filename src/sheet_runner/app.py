@@ -5,6 +5,7 @@ Run with: uv run uvicorn sheet_runner:app --reload --port 8000
 """
 
 import os
+from datetime import datetime, timezone
 from typing import Any
 
 import gspread
@@ -13,6 +14,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
+from sheet_runner.database import init_db, save_run
 
 from sheet_runner.executor import (
     generate_dashboard_html,
@@ -74,6 +76,10 @@ async def run_tests(request: RunRequest):
 
     worksheet = spreadsheet.get_worksheet(TESTS_WORKSHEET_INDEX)
     result = process_worksheet(worksheet, service)
+    commit_id = result.get("commit_id")
+    if commit_id is not None:
+        init_db()
+        save_run(result, datetime.now(timezone.utc).isoformat(), commit_id)
 
     # Generate the report HTML string
     html_report = generate_html_report(result)

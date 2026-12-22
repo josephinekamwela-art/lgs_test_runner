@@ -1,0 +1,54 @@
+import sqlite3
+from importlib import import_module
+from types import SimpleNamespace
+
+from fastapi.testclient import TestClient
+
+
+def test_run_endpoint_saves_summary_and_result(monkeypatch, tmp_path):
+    app_module = import_module("sheet_runner.app")
+    db_path = tmp_path / "history.db"
+    monkeypatch.setenv("TEST_HISTORY_DB_PATH", str(db_path))
+
+    spreadsheet = SimpleNamespace(get_worksheet=lambda _: object())
+    sheets_client = SimpleNamespace(open_by_key=lambda _: spreadsheet)
+    monkeypatch.setattr(app_module, "get_sheets_client", lambda: sheets_client)
+    monkeypatch.setattr(app_module, "load_service_config", lambda _: object())
+
+    result = {
+        "worksheet_name": "Sample",
+        "total": 1,
+        "passed": 1,
+        "failed": 0,
+        "commit_id": "test-commit",
+        "details": [
+            {
+                "test_name": "Add numbers",
+                "input": "2,2",
+                "expected": "4",
+                "actual": 4,
+                "status": "PASS",
+                "duration_ms": 10,
+            }
+        ],
+    }
+    monkeypatch.setattr(app_module, "process_worksheet", lambda *_: result)
+    monkeypatch.setattr(app_module, "generate_html_report", lambda _: "<p>Report</p>")
+
+    with TestClient(app_module.app) as client:
+        response = client.post("/run", json={"spreadsheet_id": "sample-sheet"})
+    assert response.status_code == 200, response.text
+
+    conn = sqlite3.connect(db_path)
+    try:
+        summary = conn.execute(
+            "SELECT run_id, total_tests, passed_count, commit_id FROM test_run_summaries"
+        ).fetchone()
+        detail = conn.execute(
+            "SELECT run_id, test_name, status FROM individual_test_results"
+        ).fetchone()
+    finally:
+        conn.close()
+
+    assert summary == (1, 1, 1, "test-commit")
+    assert detail == (1, "Add numbers", "PASS")

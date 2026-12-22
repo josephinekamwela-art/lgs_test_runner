@@ -32,6 +32,17 @@ class PreparedRepo:
     venv_path: Path
     repo_path: Path
 
+    def get_commit_id(self) -> str:
+        """Return the commit ID of the prepared checkout."""
+        completed = subprocess.run(
+            ["git", "rev-parse", "--verify", "HEAD"],
+            cwd=self.repo_path,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        return completed.stdout.strip()
+
 
 @dataclass
 class TestContext:

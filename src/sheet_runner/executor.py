@@ -4,7 +4,7 @@ import datetime
 import inspect
 import sys
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 import time
 
 
@@ -39,6 +39,13 @@ def _check_arguments(func: Any, args: list[Any]) -> None:
         raise BadCell("input", f"invalid input: {e}") from e
 
 
+class TestOutcome(TypedDict):
+    passed: bool
+    message: str
+    actual: Any
+    status: str
+
+
 def run_test(
     service: ServiceConfig,
     repo: PreparedRepo,
@@ -46,9 +53,8 @@ def run_test(
     func_name: str,
     input_str: str,
     expected_str: str,
-) -> tuple[bool, str, Any, str]:
-    """Run a single test. Returns (passed, message, actual_result).
-
+) -> TestOutcome:
+    """Run a single test and return its outcome.
     fixture_name picks one of the service's fixtures to call func_name on; None calls
     func_name on the module. Raises BadCell when the fixture name is unknown, the function
     name doesn't resolve or the input doesn't fit the function's parameters, so the caller
@@ -72,9 +78,14 @@ def run_test(
         result_normalized = normalize_value(str(result))
 
         if result_normalized == expected:
-            return True, "PASS", result, "PASS"
+            return {"passed": True, "message": "PASS", "actual": result, "status": "PASS"}
         else:
-            return False, f"expected {expected}, got {result}", result, "FAIL"
+            return {
+                "passed": False,
+                "message": f"expected {expected}, got {result}",
+                "actual": result,
+                "status": "FAIL",
+            }
     except BadCell:
         raise
     except Exception as e:
@@ -83,8 +94,18 @@ def run_test(
         error_message = str(e.args[0]) if len(e.args) == 1 else str(e)
         # An empty expected never matches an error, so an unfilled row can't pass on a crash.
         if expected_str.strip() and normalize_value(error_message) == normalize_value(expected_str):
-            return True, "PASS", error_message, "PASS"
-        return False, f"ERROR: {e}", None, "ERROR"
+            return {
+                "passed": True,
+                "message": "PASS",
+                "actual": error_message,
+                "status": "PASS",
+            }
+        return {
+            "passed": False,
+            "message": f"ERROR: {e}",
+            "actual": None,
+            "status": "ERROR",
+        }
     finally:
         if ctx:
             ctx.teardown()
@@ -143,9 +164,11 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
         bad_column: str | None = None
         start = time.perf_counter()
         try:
-            success, message, actual, status = run_test(
-                service, repo, fixture, function, input_val, expected
-            )
+            outcome = run_test(service, repo, fixture, function, input_val, expected)
+            success = outcome["passed"]
+            message = outcome["message"]
+            actual = outcome["actual"]
+            status = outcome["status"]
         except BadCell as e:
             success, message, actual = False, f"ERROR: {e}", None
             bad_column = e.column

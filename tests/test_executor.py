@@ -59,7 +59,7 @@ def test_rows_run_against_the_config_service(monkeypatch: pytest.MonkeyPatch) ->
 
     def fake_run_test(service: ServiceConfig, *_: str) -> tuple[bool, str, Any, str]:
         seen.append(service)
-        return True, "PASS", 1, "PASS"
+        return {"passed": True, "message": "PASS", "actual": 1, "status": "PASS"}
 
     monkeypatch.setattr(executor, "run_test", fake_run_test)
     ws = FakeWorksheet([row(), row()])
@@ -73,16 +73,28 @@ def test_rows_run_against_the_config_service(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_passing_row_clears_old_colours(monkeypatch: pytest.MonkeyPatch) -> None:
     # A rerun after fixing a bad cell: the row is reset, then the status goes green.
-    monkeypatch.setattr(executor, "run_test", lambda *_: (True, "PASS", 1, "PASS"))
+    monkeypatch.setattr(
+        executor,
+        "run_test",
+        lambda *_: {"passed": True, "message": "PASS", "actual": 1, "status": "PASS"},
+    )
     ws = FakeWorksheet([row()])
-
     executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
 
     assert ws.formats == [(ROW_2, WHITE), ("F2", GREEN)]
 
 
 def test_wrong_answer_colours_only_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(executor, "run_test", lambda *_: (False, "expected 1, got 2", 2, "FAIL"))
+    monkeypatch.setattr(
+        executor,
+        "run_test",
+        lambda *_: {
+            "passed": False,
+            "message": "expected 1, got 2",
+            "actual": 2,
+            "status": "FAIL",
+        },
+    )
     ws = FakeWorksheet([row()])
 
     executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
@@ -185,8 +197,8 @@ def test_unexpected_exception_returns_error_status(monkeypatch):
     monkeypatch.setattr(executor.repo_manager, "get_function", lambda *_: context)
     monkeypatch.setattr(executor, "parse_input", lambda _: [])
 
-    success, _, actual, status = executor.run_test(SDK, None, None, "divide", "", "5")
+    outcome = executor.run_test(SDK, None, None, "divide", "", "5")
 
-    assert success is False
-    assert actual is None
-    assert status == "ERROR"
+    assert outcome["passed"] is False
+    assert outcome["actual"] is None
+    assert outcome["status"] == "ERROR"

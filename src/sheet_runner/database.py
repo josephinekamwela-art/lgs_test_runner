@@ -43,8 +43,6 @@ def init_db():
             actual_output TEXT,
             run_id INTEGER NOT NULL,
             duration_ms REAL NOT NULL,
-            error_message TEXT,
-            traceback TEXT,
             FOREIGN KEY(run_id) REFERENCES test_run_summaries(run_id)
         );
     """)
@@ -87,25 +85,13 @@ def save_run(test_run, timestamp, commit_id):
             error_message = detail.get("error_message")
             traceback_text = detail.get("traceback")
 
-            rows.append(
-                (
-                    test_name,
-                    inputs,
-                    status,
-                    expected,
-                    actual,
-                    run_id,
-                    duration_ms,
-                    error_message,
-                    traceback_text,
-                )
-            )
+            rows.append((test_name, inputs, status, expected, actual, run_id, duration_ms))
         conn.executemany(
             """
             INSERT INTO individual_test_results
             (test_name, inputs, status, expected_output, actual_output,
-             run_id, duration_ms, error_message, traceback)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+             run_id, duration_ms)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
         )

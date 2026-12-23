@@ -57,9 +57,9 @@ def row() -> dict[str, Any]:
 def test_rows_run_against_the_config_service(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[ServiceConfig] = []
 
-    def fake_run_test(service: ServiceConfig, *_: str) -> tuple[bool, str, Any, str, None]:
+    def fake_run_test(service: ServiceConfig, *_: str) -> tuple[bool, str, Any, str]:
         seen.append(service)
-        return True, "PASS", 1, "PASS", None
+        return True, "PASS", 1, "PASS"
 
     monkeypatch.setattr(executor, "run_test", fake_run_test)
     ws = FakeWorksheet([row(), row()])
@@ -73,7 +73,7 @@ def test_rows_run_against_the_config_service(monkeypatch: pytest.MonkeyPatch) ->
 
 def test_passing_row_clears_old_colours(monkeypatch: pytest.MonkeyPatch) -> None:
     # A rerun after fixing a bad cell: the row is reset, then the status goes green.
-    monkeypatch.setattr(executor, "run_test", lambda *_: (True, "PASS", 1, "PASS", None))
+    monkeypatch.setattr(executor, "run_test", lambda *_: (True, "PASS", 1, "PASS"))
     ws = FakeWorksheet([row()])
 
     executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
@@ -82,9 +82,7 @@ def test_passing_row_clears_old_colours(monkeypatch: pytest.MonkeyPatch) -> None
 
 
 def test_wrong_answer_colours_only_status(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        executor, "run_test", lambda *_: (False, "expected 1, got 2", 2, "FAIL", None)
-    )
+    monkeypatch.setattr(executor, "run_test", lambda *_: (False, "expected 1, got 2", 2, "FAIL"))
     ws = FakeWorksheet([row()])
 
     executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
@@ -177,7 +175,7 @@ def test_unknown_fixture_colours_fixture_cell() -> None:
     assert ws.formats == [(ROW_2, WHITE), ("F2", RED), ("B2", RED)]
 
 
-def test_unexpected_exception_captures_traceback(monkeypatch):
+def test_unexpected_exception_returns_error_status(monkeypatch):
     from types import SimpleNamespace
 
     def divide():
@@ -187,11 +185,8 @@ def test_unexpected_exception_captures_traceback(monkeypatch):
     monkeypatch.setattr(executor.repo_manager, "get_function", lambda *_: context)
     monkeypatch.setattr(executor, "parse_input", lambda _: [])
 
-    success, _, actual, status, diagnostics = executor.run_test(SDK, None, None, "divide", "", "5")
+    success, _, actual, status = executor.run_test(SDK, None, None, "divide", "", "5")
 
     assert success is False
     assert actual is None
     assert status == "ERROR"
-    assert diagnostics is not None
-    assert diagnostics["error_message"] == "division by zero"
-    assert "ZeroDivisionError" in diagnostics["traceback"]

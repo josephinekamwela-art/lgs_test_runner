@@ -6,7 +6,6 @@ import sys
 from pathlib import Path
 from typing import Any
 import time
-import traceback
 
 
 import gspread
@@ -47,7 +46,7 @@ def run_test(
     func_name: str,
     input_str: str,
     expected_str: str,
-) -> tuple[bool, str, Any, str, dict[str, str] | None]:
+) -> tuple[bool, str, Any, str]:
     """Run a single test. Returns (passed, message, actual_result).
 
     fixture_name picks one of the service's fixtures to call func_name on; None calls
@@ -73,9 +72,9 @@ def run_test(
         result_normalized = normalize_value(str(result))
 
         if result_normalized == expected:
-            return True, "PASS", result, "PASS", None
+            return True, "PASS", result, "PASS"
         else:
-            return False, f"expected {expected}, got {result}", result, "FAIL", None
+            return False, f"expected {expected}, got {result}", result, "FAIL"
     except BadCell:
         raise
     except Exception as e:
@@ -84,12 +83,8 @@ def run_test(
         error_message = str(e.args[0]) if len(e.args) == 1 else str(e)
         # An empty expected never matches an error, so an unfilled row can't pass on a crash.
         if expected_str.strip() and normalize_value(error_message) == normalize_value(expected_str):
-            return True, "PASS", error_message, "PASS", None
-        diagnostics = {
-            "error_message": error_message,
-            "traceback": traceback.format_exc(),
-        }
-        return False, f"ERROR: {e}", None, "ERROR", diagnostics
+            return True, "PASS", error_message, "PASS"
+        return False, f"ERROR: {e}", None, "ERROR"
     finally:
         if ctx:
             ctx.teardown()
@@ -148,14 +143,10 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
         bad_column: str | None = None
         start = time.perf_counter()
         try:
-            success, message, actual, status, diagnostics = run_test(
+            success, message, actual, status = run_test(
                 service, repo, fixture, function, input_val, expected
             )
         except BadCell as e:
-            diagnostics = {
-                "error_message": str(e),
-                "traceback": traceback.format_exc(),
-            }
             success, message, actual = False, f"ERROR: {e}", None
             bad_column = e.column
             status = "ERROR"
@@ -189,8 +180,6 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
                 "actual": actual,
                 "passed": success,
                 "status": status,
-                "error_message": diagnostics["error_message"] if diagnostics else None,
-                "traceback": diagnostics["traceback"] if diagnostics else None,
                 "message": message,
                 "duration_ms": duration_ms,
             }
@@ -229,7 +218,7 @@ def generate_dashboard_html() -> str:
     return template.render(reports=reports)
 
 
-def test_unexpected_exception_captures_traceback(monkeypatch):
+def test_unexpected_exception_returns_error_status(monkeypatch):
     from types import SimpleNamespace
 
     def divide():
@@ -239,11 +228,8 @@ def test_unexpected_exception_captures_traceback(monkeypatch):
     monkeypatch.setattr(executor.repo_manager, "get_function", lambda *_: context)
     monkeypatch.setattr(executor, "parse_input", lambda _: [])
 
-    success, _, actual, status, diagnostics = executor.run_test(SDK, None, None, "divide", "", "5")
+    success, _, actual, status = executor.run_test(SDK, None, None, "divide", "", "5")
 
     assert success is False
     assert actual is None
     assert status == "ERROR"
-    assert diagnostics is not None
-    assert diagnostics["error_message"] == "division by zero"
-    assert "ZeroDivisionError" in diagnostics["traceback"]

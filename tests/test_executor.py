@@ -57,9 +57,15 @@ def row() -> dict[str, Any]:
 def test_rows_run_against_the_config_service(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[ServiceConfig] = []
 
-    def fake_run_test(service: ServiceConfig, *_: str) -> tuple[bool, str, Any, str]:
+    def fake_run_test(service: ServiceConfig, *_: str) -> executor.TestOutcome:
         seen.append(service)
-        return {"passed": True, "message": "PASS", "actual": 1, "status": "PASS"}
+        return {
+            "passed": True,
+            "message": "PASS",
+            "actual": 1,
+            "status": "PASS",
+            "captured_output": "",
+        }
 
     monkeypatch.setattr(executor, "run_test", fake_run_test)
     ws = FakeWorksheet([row(), row()])
@@ -76,7 +82,13 @@ def test_passing_row_clears_old_colours(monkeypatch: pytest.MonkeyPatch) -> None
     monkeypatch.setattr(
         executor,
         "run_test",
-        lambda *_: {"passed": True, "message": "PASS", "actual": 1, "status": "PASS"},
+        lambda *_: {
+            "passed": True,
+            "message": "PASS",
+            "actual": 1,
+            "status": "PASS",
+            "captured_output": "",
+        },
     )
     ws = FakeWorksheet([row()])
     executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
@@ -93,6 +105,7 @@ def test_wrong_answer_colours_only_status(monkeypatch: pytest.MonkeyPatch) -> No
             "message": "expected 1, got 2",
             "actual": 2,
             "status": "FAIL",
+            "captured_output": "",
         },
     )
     ws = FakeWorksheet([row()])
@@ -202,3 +215,23 @@ def test_unexpected_exception_returns_error_status(monkeypatch):
     assert outcome["passed"] is False
     assert outcome["actual"] is None
     assert outcome["status"] == "ERROR"
+
+
+def test_passing_row_captures_stdout_and_stderr(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    def noisy_function():
+        print("hello from stdout")
+        print("note from stderr", file=sys.stderr)
+        return 1
+
+    context = SimpleNamespace(func=noisy_function, teardown=lambda: None)
+    monkeypatch.setattr(executor.repo_manager, "get_function", lambda *_: context)
+    monkeypatch.setattr(executor, "parse_input", lambda _: [])
+
+    result = executor.process_worksheet(FakeWorksheet([row()]), SDK)
+    detail = result["details"][0]
+
+    assert detail["status"] == "PASS"
+    assert detail["captured_output"] == "hello from stdout\nnote from stderr\n"

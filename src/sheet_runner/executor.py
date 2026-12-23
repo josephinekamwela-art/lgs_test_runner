@@ -6,9 +6,10 @@ import sys
 from pathlib import Path
 from typing import Any, TypedDict
 import time
-
-
+from contextlib import redirect_stderr, redirect_stdout
+from io import StringIO
 import gspread
+
 from gspread.worksheet import CellFormat
 from jinja2 import Environment, FileSystemLoader
 
@@ -44,6 +45,7 @@ class TestOutcome(TypedDict):
     message: str
     actual: Any
     status: str
+    captured_output: str
 
 
 def run_test(
@@ -66,6 +68,7 @@ def run_test(
             f"unknown fixture '{fixture_name}', expected one of {list(service.fixtures)}",
         )
     ctx = None
+    output = StringIO()
     try:
         try:
             ctx = repo_manager.get_function(service, repo, func_name, fixture_name)
@@ -73,18 +76,26 @@ def run_test(
             raise BadCell("function", f"function not found: {e}") from e
         args = parse_input(input_str)
         _check_arguments(ctx.func, args)
-        result = ctx.func(*args)
+        with redirect_stdout(output), redirect_stderr(output):
+            result = ctx.func(*args)
         expected = normalize_value(expected_str)
         result_normalized = normalize_value(str(result))
 
         if result_normalized == expected:
-            return {"passed": True, "message": "PASS", "actual": result, "status": "PASS"}
+            return {
+                "passed": True,
+                "message": "PASS",
+                "actual": result,
+                "status": "PASS",
+                "captured_output": output.getvalue(),
+            }
         else:
             return {
                 "passed": False,
                 "message": f"expected {expected}, got {result}",
                 "actual": result,
                 "status": "FAIL",
+                "captured_output": output.getvalue(),
             }
     except BadCell:
         raise
@@ -99,12 +110,14 @@ def run_test(
                 "message": "PASS",
                 "actual": error_message,
                 "status": "PASS",
+                "captured_output": output.getvalue(),
             }
         return {
             "passed": False,
             "message": f"ERROR: {e}",
             "actual": None,
             "status": "ERROR",
+            "captured_output": output.getvalue(),
         }
     finally:
         if ctx:
@@ -169,10 +182,12 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
             message = outcome["message"]
             actual = outcome["actual"]
             status = outcome["status"]
+            captured_output = outcome["captured_output"]
         except BadCell as e:
             success, message, actual = False, f"ERROR: {e}", None
             bad_column = e.column
             status = "ERROR"
+            captured_output = ""
         duration_ms = (time.perf_counter() - start) * 1000
 
         # Update sheet. Clear the row's colours from the previous run, colour the
@@ -203,6 +218,7 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
                 "actual": actual,
                 "passed": success,
                 "status": status,
+                "captured_output": captured_output,
                 "message": message,
                 "duration_ms": duration_ms,
             }

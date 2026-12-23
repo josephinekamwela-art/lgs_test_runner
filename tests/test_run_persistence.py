@@ -29,6 +29,7 @@ def test_run_endpoint_saves_summary_and_result(monkeypatch, tmp_path):
                 "actual": 4,
                 "status": "PASS",
                 "duration_ms": 10,
+                "captured_output": "hello from stdout\nnote from stderr\n",
             }
         ],
     }
@@ -45,10 +46,38 @@ def test_run_endpoint_saves_summary_and_result(monkeypatch, tmp_path):
             "SELECT run_id, total_tests, passed_count, commit_id FROM test_run_summaries"
         ).fetchone()
         detail = conn.execute(
-            "SELECT run_id, test_name, status FROM individual_test_results"
+            "SELECT run_id, test_name, status, captured_output FROM individual_test_results"
         ).fetchone()
     finally:
         conn.close()
 
     assert summary == (1, 1, 1, "test-commit")
-    assert detail == (1, "Add numbers", "PASS")
+    assert detail == (1, "Add numbers", "PASS", "hello from stdout\nnote from stderr\n")
+
+
+def test_init_db_adds_captured_output_to_existing_results(monkeypatch, tmp_path):
+    database = import_module("sheet_runner.database")
+    db_path = tmp_path / "old_history.db"
+    monkeypatch.setenv("TEST_HISTORY_DB_PATH", str(db_path))
+
+    conn = sqlite3.connect(db_path)
+    try:
+        conn.execute(
+            "CREATE TABLE individual_test_results "
+            "(result_id INTEGER PRIMARY KEY, test_name TEXT NOT NULL)"
+        )
+        conn.execute(
+            "INSERT INTO individual_test_results (test_name) VALUES (?)",
+            ("Existing result",),
+        )
+        conn.commit()
+
+        database.init_db()
+        database.init_db()
+
+        row = conn.execute(
+            "SELECT test_name, captured_output FROM individual_test_results"
+        ).fetchone()
+        assert row == ("Existing result", "")
+    finally:
+        conn.close()

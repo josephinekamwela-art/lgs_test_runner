@@ -3,7 +3,7 @@
 import sqlite3
 import os
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, NotRequired, TypedDict
 
 
 def get_connection():
@@ -44,10 +44,17 @@ def init_db():
             actual_output TEXT,
             run_id INTEGER NOT NULL,
             duration_ms REAL NOT NULL,
+            captured_output TEXT NOT NULL DEFAULT '',
             FOREIGN KEY(run_id) REFERENCES test_run_summaries(run_id)
         );
     """)
-
+    conn.execute("BEGIN IMMEDIATE")
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(individual_test_results)")}
+    if "captured_output" not in columns:
+        conn.execute(
+            "ALTER TABLE individual_test_results "
+            "ADD COLUMN captured_output TEXT NOT NULL DEFAULT ''"
+        )
     conn.commit()
     conn.close()
 
@@ -59,6 +66,7 @@ class TestResultDetail(TypedDict):
     actual: Any
     status: str
     duration_ms: float
+    captured_output: NotRequired[str]
 
 
 class TestRunData(TypedDict):
@@ -98,20 +106,20 @@ def save_run(test_run: TestRunData, timestamp: str, commit_id: str):
                 actual = str(actual)
 
             duration_ms = detail["duration_ms"]
-            error_message = detail.get("error_message")
-            traceback_text = detail.get("traceback")
+            captured_output = detail.get("captured_output", "")
+            rows.append(
+                (test_name, inputs, status, expected, actual, run_id, duration_ms, captured_output)
+            )
 
-            rows.append((test_name, inputs, status, expected, actual, run_id, duration_ms))
         conn.executemany(
             """
             INSERT INTO individual_test_results
             (test_name, inputs, status, expected_output, actual_output,
-             run_id, duration_ms)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+             run_id, duration_ms, captured_output)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
             rows,
         )
-
         conn.commit()
         return run_id
 

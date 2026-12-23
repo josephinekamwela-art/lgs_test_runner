@@ -3,6 +3,7 @@
 import sqlite3
 import os
 from pathlib import Path
+from typing import Any, TypedDict
 
 
 def get_connection():
@@ -51,7 +52,22 @@ def init_db():
     conn.close()
 
 
-def save_run(test_run, timestamp, commit_id):
+class TestResultDetail(TypedDict):
+    test_name: str
+    input: str
+    expected: str
+    actual: Any
+    status: str
+    duration_ms: float
+
+
+class TestRunData(TypedDict):
+    total: int
+    passed: int
+    details: list[TestResultDetail]
+
+
+def save_run(test_run: TestRunData, timestamp: str, commit_id: str):
     conn = get_connection()
 
     try:

@@ -24,6 +24,7 @@ packages = ["src/sheet_runner"]
 dev = [
     "ruff>=0.4.0",
     "pytest>=8.0.0",
+    "httpx2>=2.14.0",
 ]
 
 [tool.ruff]

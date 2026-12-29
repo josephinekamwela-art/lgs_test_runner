@@ -4,11 +4,12 @@ import datetime
 import inspect
 import sys
 from pathlib import Path
-from typing import Any, TypedDict
+from typing import Any, TypedDict, Callable, ParamSpec, TypeVar
 import time
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import gspread
+from functools import wraps
 
 from gspread.worksheet import CellFormat
 from jinja2 import Environment, FileSystemLoader
@@ -38,6 +39,21 @@ def _check_arguments(func: Any, args: list[Any]) -> None:
         signature.bind(*args)
     except TypeError as e:
         raise BadCell("input", f"invalid input: {e}") from e
+
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+
+def timed(func: Callable[P, T]) -> Callable[P, tuple[T, float]]:
+    @wraps(func)
+    def wrapper(*args: P.args, **kwargs: P.kwargs) -> tuple[T, float]:
+        start = time.perf_counter()
+        result = func(*args, **kwargs)
+        duration_ms = (time.perf_counter() - start) * 1000
+        return result, duration_ms
+
+    return wrapper
 
 
 class TestOutcome(TypedDict):
@@ -122,6 +138,27 @@ def run_test(
     finally:
         if ctx:
             ctx.teardown()
+
+
+@timed
+def _run_worksheet_test(
+    service: ServiceConfig,
+    repo: PreparedRepo,
+    fixture_name: str | None,
+    func_name: str,
+    input_str: str,
+    expected_str: str,
+) -> tuple[TestOutcome, str | None]:
+    try:
+        return run_test(service, repo, fixture_name, func_name, input_str, expected_str), None
+    except BadCell as e:
+        return {
+            "passed": False,
+            "message": f"ERROR: {e}",
+            "actual": None,
+            "status": "ERROR",
+            "captured_output": "",
+        }, e.column
 
 
 def _background(cells: str, colour: dict[str, float]) -> CellFormat:

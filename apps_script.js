@@ -24,8 +24,6 @@ function runTests() {
   const sheet = SpreadsheetApp.getActiveSpreadsheet();
   const spreadsheetId = sheet.getId();
 
-  ui.alert("Running tests...", "Please wait while tests are executed.", ui.ButtonSet.OK);
-
   try {
     const response = UrlFetchApp.fetch(SERVER_URL + "/run", {
       method: "post",

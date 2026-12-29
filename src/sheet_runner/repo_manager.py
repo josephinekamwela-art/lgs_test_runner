@@ -8,6 +8,7 @@ returns the object tests call methods on.
 """
 
 import importlib
+import logging
 import os
 import re
 import subprocess
@@ -18,6 +19,12 @@ from types import ModuleType
 from typing import Any, Callable
 
 from sheet_runner.sheets import ServiceConfig
+
+logger = logging.getLogger(__name__)
+
+
+class RepoSetupError(Exception):
+    """The service's repo could not be prepared for a run."""
 
 
 class UnresolvedFunction(Exception):
@@ -98,31 +105,43 @@ class RepoManager:
         """
         return self.cache_dir / re.sub(r"[^\w.-]", "_", repo_url.rstrip("/"))
 
+    def _run(self, args: list[str], cwd: Path | None = None, error: str | None = None) -> None:
+        """Run a command, logging it.
+
+        Raises RepoSetupError if it fails, starting with `error` (default: the command
+        failed) and ending with the command's exit code and stderr.
+        """
+        command = " ".join(args)
+        logger.info("Running: %s", command)
+        try:
+            subprocess.run(args, cwd=cwd, check=True, capture_output=True, text=True)
+        except subprocess.CalledProcessError as e:
+            message = f"{error or f'{command} failed'} (exit {e.returncode}): {e.stderr.strip()}"
+            logger.error("%s", message)
+            raise RepoSetupError(message) from e
+
     def _clone_repo(self, repo_url: str, repo_path: Path) -> None:
         """Clone a repo with depth 1."""
-        subprocess.run(
+        self._run(
             ["git", "clone", "--depth", "1", repo_url, str(repo_path)],
-            check=True,
-            capture_output=True,
+            error=f"Could not clone {repo_url}",
         )
 
     def _pull_repo(self, repo_path: Path) -> None:
         """Pull latest changes for a cached repo."""
-        subprocess.run(
+        self._run(
             ["git", "pull"],
             cwd=repo_path,
-            check=True,
-            capture_output=True,
+            error=f"Could not pull the latest changes into the cached clone at {repo_path}",
         )
 
     def _setup_venv(self, repo_path: Path) -> Path:
         """Create isolated venv for a repo. Returns venv path."""
         venv_path = repo_path / ".venv"
         if not venv_path.exists():
-            subprocess.run(
+            self._run(
                 [sys.executable, "-m", "venv", str(venv_path)],
-                check=True,
-                capture_output=True,
+                error=f"Could not create a virtualenv at {venv_path}",
             )
         return venv_path
 
@@ -150,18 +169,18 @@ class RepoManager:
 
         # Try pyproject.toml / setup.py first (editable install)
         if (repo_path / "pyproject.toml").exists() or (repo_path / "setup.py").exists():
-            subprocess.run(
+            self._run(
                 [python, "-m", "pip", "install", "-e", str(repo_path), "-q"],
-                check=True,
-                capture_output=True,
+                error=f"Could not install {repo_path.name} and its dependencies",
             )
         # Fall back to requirements.txt
         elif (repo_path / "requirements.txt").exists():
-            subprocess.run(
+            self._run(
                 [python, "-m", "pip", "install", "-r", str(repo_path / "requirements.txt"), "-q"],
-                check=True,
-                capture_output=True,
+                error=f"Could not install {repo_path.name}'s requirements.txt",
             )
+        else:
+            logger.info("No pyproject.toml, setup.py or requirements.txt in %s", repo_path)
 
     def _activate(self, repo_path: Path, venv_path: Path) -> None:
         """Put the repo and its venv's site-packages at the front of sys.path.
@@ -212,8 +231,11 @@ class RepoManager:
 
         # Import and cache module (module caching is fine, just not fixtures)
         key = (repo_url, parent_module)
-        if key not in self._modules:
+        if key in self._modules:
+            logger.info("Using cached module %s", parent_module)
+        else:
             self._modules[key] = self._import_module(repo_path, parent_module, venv_path)
+            logger.info("Imported %s", parent_module)
         return PreparedRepo(self._modules[key], venv_path, repo_path)
 
     def _resolve_function(self, obj: Any, path: str) -> Callable[..., Any]:

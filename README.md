@@ -1,29 +1,38 @@
 # Sheet Test Runner (STR)
 
-STR is a spreadsheet-based, table-driven test harness. It lets teams write functional tests for Python SDKs and services as rows in a Google Sheet (target function, inputs, expected output or expected error).
+STR is a spreadsheet-based, table-driven test harness. It lets teams write
+functional tests for Python SDKs and services as rows in a Google Sheet (target
+function, inputs, expected output or expected error).
 
-On each run, a FastAPI service clones the project under test into an isolated virtualenv, sets up per-test fixtures that the project provides, runs every case, and writes pass/fail status and cell-level failure highlighting back to the sheet. Secrets are injected from the server environment, never stored in the sheet.
+On each run, a FastAPI service clones the project under test into an isolated
+virtualenv, sets up per-test fixtures that the project provides, runs every
+case, and writes pass/fail status and cell-level failure highlighting back to
+the sheet. Secrets are injected from the server environment, never stored in the
+sheet.
 
 ## Sheets
+
 1. [Agronomist SDK Spreadsheet Link](https://docs.google.com/spreadsheets/d/1kZuKg0KHtIkCM1o7iJk0AMCoPPv2sKD-N5NHA21_LNE/edit?usp=sharing)
 
 ## How to use
 
-Enter tests on the first worksheet and then hit the button that says "Test Runner".
+Enter tests on the first worksheet and then hit the button that says "Test
+Runner".
 
 ## Spreadsheet Format
 
 The spreadsheet has two worksheets, identified by position (names don't matter):
 
 1. **Tests** (first worksheet): one row per test.
-2. **Config** (second worksheet): the one service every test runs against, and where its code lives.
+2. **Config** (second worksheet): the one service every test runs against, and
+   where its code lives.
 
 ### Tests worksheet
 
-| test_name   | fixture | function                | input                     | expected                | status |
-| ----------- | ------- | ----------------------- | ------------------------- | ----------------------- | ------ |
-| get_product | client  | assembly.get_product_by | "TEST-001"                |                         |        |
-| with_port   |         | client._with_port       | "http://127.0.0.1", 3000  | http://127.0.0.1:3000   |        |
+| test_name   | fixture | function                | input                    | expected              | status |
+| ----------- | ------- | ----------------------- | ------------------------ | --------------------- | ------ |
+| get_product | client  | assembly.get_product_by | "TEST-001"               |                       |        |
+| with_port   |         | client._with_port       | "http://127.0.0.1", 3000 | http://127.0.0.1:3000 |        |
 
 - **test_name**: descriptive name for the test case
 - **fixture**: name of a fixture from the config worksheet to call the function
@@ -33,7 +42,7 @@ The spreadsheet has two worksheets, identified by position (names don't matter):
 - **input**: comma-separated arguments (see format below)
 - **expected**: expected return value, or the expected error message if the
   function should raise
-- **status**: leave blank — updated automatically with PASS/FAIL
+- **status**: leave blank — coloured green (pass) or red (fail) automatically
 
 ### Config worksheet
 
@@ -49,10 +58,10 @@ Labels in column A, values in column B, no header row:
 - **service**: name of the service, shown in the report
 - **repo**: git URL to clone
 - **parent_module**: Python module to import from the repo
-- **`fixture.<name>`**: optional, any number of rows. A `package.module:function`
-  in the service's repo that returns a fresh object for each test that names
-  it in its `fixture` column. The test calls a method on it, and its `close()`
-  is called after the test if it has one
+- **`fixture.<name>`**: optional, any number of rows. A
+  `package.module:function` in the service's repo that returns a fresh object
+  for each test that names it in its `fixture` column. The test calls a method
+  on it, and its `close()` is called after the test if it has one
 
 The config is re-read on every run, so edits take effect immediately.
 
@@ -91,24 +100,24 @@ your repo, imports the factory you name on the config sheet, and calls it.
    - It returns a **fresh object** each call. The runner calls it once per test
      row that uses it, so tests don't share state.
    - If the object has a `close()` method, the runner calls it after the test,
-     including when the test fails. Put teardown there (close connections,
-     stop subprocesses).
+     including when the test fails. Put teardown there (close connections, stop
+     subprocesses).
    - Merge it to your repo's **default branch**; the runner clones that branch.
 
 2. **Register it on the config worksheet**, one row per fixture:
 
-   | | |
-   | -------------- | ------------------------------- |
-   | fixture.client | your_package.testing:create     |
+   |                |                             |
+   | -------------- | --------------------------- |
+   | fixture.client | your_package.testing:create |
 
-   The name after `fixture.` is what test rows refer to. Add more rows for
-   more fixtures (e.g. `fixture.async_client`).
+   The name after `fixture.` is what test rows refer to. Add more rows for more
+   fixtures (e.g. `fixture.async_client`).
 
 3. **Name it in each test row that needs it**, in the `fixture` column:
 
-   | test_name   | fixture | function                | input      |
-   | ----------- | ------- | ----------------------- | ---------- |
-   | get_product | client  | assembly.get_product_by | "TEST-001" |
+   | test_name   | fixture | function                | input            |
+   | ----------- | ------- | ----------------------- | ---------------- |
+   | get_product | client  | assembly.get_product_by | "TEST-001"       |
    | with_port   |         | client._with_port       | "http://…", 3000 |
 
    The first row calls `create().assembly.get_product_by("TEST-001")`. The
@@ -158,4 +167,6 @@ Tests" button.
 Contributions are welcome via pull requests. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for local development setup.
 
-Deployment is handled automatically by GitHub Actions when PRs are merged.
+Deployment is manual. After a PR is merged to `master`, a maintainer runs the
+**Deploy to Server** workflow; see
+[CONTRIBUTING.md](CONTRIBUTING.md#deployment).

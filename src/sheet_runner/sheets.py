@@ -1,5 +1,6 @@
 """Google Sheets client, parsing, and cell operations."""
 
+import logging
 import os
 import re
 from dataclasses import dataclass, field
@@ -15,6 +16,8 @@ from google.oauth2.service_account import Credentials as ServiceAccountCredentia
 GREEN = {"red": 0.7, "green": 0.9, "blue": 0.7}
 RED = {"red": 0.95, "green": 0.7, "blue": 0.7}
 WHITE = {"red": 1.0, "green": 1.0, "blue": 1.0}
+
+logger = logging.getLogger(__name__)
 
 TOKEN_FILE = "token.json"
 SCOPES = ["https://www.googleapis.com/auth/spreadsheets"]
@@ -110,9 +113,11 @@ def get_sheets_client() -> gspread.Client:
     sa_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE")
     if sa_file and os.path.exists(sa_file):
         creds = ServiceAccountCredentials.from_service_account_file(sa_file, scopes=SCOPES)
+        logger.info("Using service account %s", creds.service_account_email)
         return gspread.authorize(creds)
 
     if os.path.exists(TOKEN_FILE):
+        logger.info("Using OAuth token from %s", TOKEN_FILE)
         creds = OAuthCredentials.from_authorized_user_file(TOKEN_FILE, SCOPES)
         if creds.expired and creds.refresh_token:
             creds.refresh(Request())

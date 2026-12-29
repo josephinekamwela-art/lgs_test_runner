@@ -1,12 +1,25 @@
 name: Deploy to Server
 
 on:
-  push:
-    branches: [main, master]
   workflow_dispatch:
 
 jobs:
+  check-branch:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only deploy master
+        run: |
+          if [ "$GITHUB_REF" != "refs/heads/master" ]; then
+            echo "::error::Deploys run from master only, got $GITHUB_REF"
+            exit 1
+          fi
+
+  ci:
+    needs: check-branch
+    uses: ./.github/workflows/ci.yml
+
   deploy:
+    needs: ci
     runs-on: ubuntu-latest
 
     steps:
@@ -45,22 +58,54 @@ jobs:
         run: |
           printf '%s' '${{ secrets.GOOGLE_SERVICE_ACCOUNT_JSON }}' | ssh -o StrictHostKeyChecking=no "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "cat > ${{ secrets.WORK_DIR }}/service_account.json"
 
+      - name: Write SDK deploy key
+        env:
+          SDK_DEPLOY_KEY: ${{ secrets.SDK_DEPLOY_KEY }}
+        run: |
+          test -n "$SDK_DEPLOY_KEY" || { echo "::error::SDK_DEPLOY_KEY secret is not set"; exit 1; }
+          printf '%s\n' "$SDK_DEPLOY_KEY" | ssh -o StrictHostKeyChecking=no "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "umask 077 && cat > ${{ secrets.WORK_DIR }}/sdk_deploy_key"
+
       - name: Deploy with docker-compose
         run: |
           ssh -o StrictHostKeyChecking=no "${{ secrets.SSH_USER }}@${{ secrets.SSH_HOST }}" "WORK_DIR='${{ secrets.WORK_DIR }}' bash -s" << 'EOF'
+            # Any failing command fails the deploy. Without this, a failed build or
+            # start falls through to the cleanup below and the step reports success.
+            set -euo pipefail
             cd "$WORK_DIR"
 
-            # Stop only the test-runner service
+            # Stop only the test-runner service. Allowed to fail: nothing may be running yet.
             echo "Stopping test-runner service..."
             docker compose rm -sf test-runner || true
 
-            # Remove old image
+            # Remove old image. Allowed to fail: it may not exist yet.
             echo "Removing old image..."
             docker image rm -f sheet-test-runner:latest 2>/dev/null || true
 
             # Rebuild and start test-runner only
             echo "Starting test-runner..."
             docker compose up -d --build --no-deps test-runner
+
+            # `up -d` succeeds once the container starts, even if the app then crashes.
+            # Wait for /health to answer from inside the container (the image has python, not curl).
+            echo "Waiting for test-runner /health..."
+            healthy=false
+            for _ in $(seq 1 30); do
+              if docker compose exec -T test-runner python -c \
+                  "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=2)" \
+                  </dev/null >/dev/null 2>&1; then
+                healthy=true
+                break
+              fi
+              sleep 2
+            done
+
+            if [ "$healthy" != true ]; then
+              echo "::error::test-runner did not become healthy within 60s"
+              docker compose ps test-runner || true
+              docker compose logs --tail 100 test-runner || true
+              exit 1
+            fi
+            echo "test-runner is healthy."
 
             # Cleanup
             docker image prune -f

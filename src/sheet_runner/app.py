@@ -4,7 +4,9 @@ FastAPI application for running tests from Google Sheets.
 Run with: uv run uvicorn sheet_runner:app --reload --port 8000
 """
 
+import logging
 import os
+import time
 from datetime import datetime, timezone
 from typing import Any
 
@@ -21,6 +23,7 @@ from sheet_runner.executor import (
     generate_html_report,
     process_worksheet,
 )
+from sheet_runner.repo_manager import RepoSetupError
 from sheet_runner.sheets import (
     TESTS_WORKSHEET_INDEX,
     extract_spreadsheet_id,
@@ -29,6 +32,9 @@ from sheet_runner.sheets import (
 )
 
 load_dotenv()
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+logger = logging.getLogger(__name__)
 
 app = FastAPI(title="Sheet Test Runner")
 
@@ -62,32 +68,58 @@ async def run_tests(request: RunRequest):
         raise HTTPException(400, "No spreadsheet_id provided")
 
     spreadsheet_id = extract_spreadsheet_id(spreadsheet_id)
-    client = get_sheets_client()
+    logger.info("Run started: spreadsheet=%s", spreadsheet_id)
+    started = time.monotonic()
 
     try:
-        spreadsheet = client.open_by_key(spreadsheet_id)
-    except gspread.SpreadsheetNotFound:
-        raise HTTPException(404, f"Spreadsheet not found: {spreadsheet_id}")
+        client = get_sheets_client()
 
-    try:
-        service = load_service_config(spreadsheet)
-    except (ValueError, gspread.WorksheetNotFound) as e:
-        raise HTTPException(400, f"Invalid config worksheet: {e}")
+        try:
+            spreadsheet = client.open_by_key(spreadsheet_id)
+        except gspread.SpreadsheetNotFound:
+            raise HTTPException(404, f"Spreadsheet not found: {spreadsheet_id}")
 
-    worksheet = spreadsheet.get_worksheet(TESTS_WORKSHEET_INDEX)
-    result = process_worksheet(worksheet, service)
-    commit_id = result.get("commit_id")
-    if commit_id is not None:
-        init_db()
-        save_run(result, datetime.now(timezone.utc).isoformat(), commit_id)
+        try:
+            service = load_service_config(spreadsheet)
+        except (ValueError, gspread.WorksheetNotFound) as e:
+            raise HTTPException(400, f"Invalid config worksheet: {e}")
+        logger.info(
+            "Config: service=%s repo=%s parent_module=%s fixtures=%s",
+            service.name,
+            service.repo,
+            service.parent_module,
+            service.fixtures,
+        )
+        worksheet = spreadsheet.get_worksheet(TESTS_WORKSHEET_INDEX)
+        try:
+            result = process_worksheet(worksheet, service)
+        except RepoSetupError as e:
+            raise HTTPException(502, str(e)) from e
+        commit_id = result.get("commit_id")
+        if commit_id is not None:
+            init_db()
+            save_run(result, datetime.now(timezone.utc).isoformat(), commit_id)
+        logger.info(
+            "Run finished: %d passed, %d failed, %d total in %.1fs",
+            result["passed"],
+            result["failed"],
+            result["total"],
+            time.monotonic() - started,
+        )
 
-    # Generate the report HTML string
-    html_report = generate_html_report(result)
+        # Generate the report HTML string
+        html_report = generate_html_report(result)
 
-    # Return the result along with the HTML report
-    result_dict = dict(result)
-    result_dict["html_report"] = html_report
-    return RunResult(**result_dict)
+        # Return the result along with the HTML report
+        result_dict = dict(result)
+        result_dict["html_report"] = html_report
+        return RunResult(**result_dict)
+    except HTTPException as e:
+        logger.warning("Run rejected (%s): %s", e.status_code, e.detail)
+        raise
+    except Exception:
+        logger.exception("Run failed for spreadsheet %s", spreadsheet_id)
+        raise
 
 
 @app.get("/reports", response_class=HTMLResponse)

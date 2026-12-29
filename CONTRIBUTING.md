@@ -7,7 +7,8 @@
 3. Make your changes
 4. Submit a pull request
 
-**Note:** Direct pushes to `main` are not allowed. All contributions must come through pull requests, which will be reviewed and merged by the maintainer.
+**Note:** Direct pushes to `main` are not allowed. All contributions must come
+through pull requests, which will be reviewed and merged by the maintainer.
 
 ## Local Development
 
@@ -39,7 +40,8 @@ uv run pytest
 uv run uvicorn sheet_runner:app --reload --port 8000
 ```
 
-Then add `apps_script.js` to your sheet (Extensions → Apps Script) to get a "Run Tests" button.
+Then add `apps_script.js` to your sheet (Extensions → Apps Script) to get a "Run
+Tests" button.
 
 ## Docker (Local Testing)
 
@@ -58,8 +60,8 @@ docker compose logs -f test-runner
 docker compose down -v
 ```
 
-This spins up the test runner, connected to the database in `DATABASE_URL`
-from your `.env` (see `.env.example`).
+This spins up the test runner, connected to the database in `DATABASE_URL` from
+your `.env` (see `.env.example`).
 
 ### Standalone (No Database)
 
@@ -80,18 +82,35 @@ Fixtures live in each project's own repo, not here. See
 
 ## Deployment
 
-Deployment is fully automated via GitHub Actions. When a PR is merged to `main`, the CI/CD pipeline handles deployment automatically. Contributors do not need to configure or manage deployment.
+Merging a PR to `master` does not deploy the code, a maintainer has to manually
+issue deployments. Contributors do not need to configure or manage deployment.
+
+To deploy, run the **Deploy to Server** workflow on `master`: Actions → Deploy
+to Server → Run workflow, or `gh workflow run deploy.yml --ref master`. The
+workflow:
+
+1. Refuses to run on any branch other than `master`.
+2. Runs the CI lint and test jobs, and stops if either fails.
+3. Copies the code to the server, rebuilds the container, and waits for
+   `/health`. The deploy fails if the container does not become healthy within
+   60 seconds.
+
+Each deploy replaces the container, which discards its logs and its cached
+clones of the repos under test. Save the logs first if you need them:
+`docker compose logs -t test-runner > runner-$(date +%F).log`.
 
 ### For Maintainers
 
-The following secrets must be configured in the repository (Settings → Secrets → Actions):
+The following secrets must be configured in the repository (Settings → Secrets →
+Actions):
 
-| Secret | Description |
-|--------|-------------|
-| `SSH_PRIVATE_KEY` | Private key for server access |
-| `SSH_HOST` | Server IP or hostname |
-| `SSH_USER` | SSH username |
-| `WORK_DIR` | Deployment path (e.g., `/home/user/sheet_script`) |
+| Secret            | Description                                                                                                                                              |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SSH_PRIVATE_KEY` | Private key for server access                                                                                                                            |
+| `SSH_HOST`        | Server IP or hostname                                                                                                                                    |
+| `SSH_USER`        | SSH username                                                                                                                                             |
+| `WORK_DIR`        | Deployment path (e.g., `/home/user/sheet_script`)                                                                                                        |
+| `SDK_DEPLOY_KEY`  | Private SSH key the runner uses to clone the private repos named on config sheets. Its public key must be on a GitHub account that can read those repos. |
 
 ### Service Account (Server)
 

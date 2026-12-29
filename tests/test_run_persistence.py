@@ -13,7 +13,13 @@ def test_run_endpoint_saves_summary_and_result(monkeypatch, tmp_path):
     spreadsheet = SimpleNamespace(get_worksheet=lambda _: object())
     sheets_client = SimpleNamespace(open_by_key=lambda _: spreadsheet)
     monkeypatch.setattr(app_module, "get_sheets_client", lambda: sheets_client)
-    monkeypatch.setattr(app_module, "load_service_config", lambda _: object())
+    service = SimpleNamespace(
+        name="Sample SDK",
+        repo="sample-repo",
+        parent_module="sdk",
+        fixtures={},
+    )
+    monkeypatch.setattr(app_module, "load_service_config", lambda _: service)
 
     result = {
         "worksheet_name": "Sample",

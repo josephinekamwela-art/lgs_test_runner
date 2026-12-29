@@ -8,7 +8,9 @@ services:
       POSTGREST_ANON_ROLE: ${POSTGREST_ANON_ROLE}
       SPREADSHEET_ID: ${SPREADSHEET_ID}
       GOOGLE_SERVICE_ACCOUNT_FILE: /app/service_account.json
+      GIT_SSH_COMMAND: ssh -i /run/secrets/sdk_deploy_key -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new
     volumes:
       - ./service_account.json:/app/service_account.json:ro
+      - ./sdk_deploy_key:/run/secrets/sdk_deploy_key:ro
     ports:
       - "8000:8000"

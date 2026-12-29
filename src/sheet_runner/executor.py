@@ -2,6 +2,7 @@
 
 import datetime
 import inspect
+import logging
 import sys
 from pathlib import Path
 from typing import Any, TypedDict, Callable, ParamSpec, TypeVar
@@ -16,6 +17,8 @@ from jinja2 import Environment, FileSystemLoader
 
 from sheet_runner.repo_manager import PreparedRepo, RepoManager, UnresolvedFunction
 from sheet_runner.sheets import GREEN, RED, WHITE, ServiceConfig, normalize_value, parse_input
+
+logger = logging.getLogger(__name__)
 
 # Global repo manager instance
 repo_manager = RepoManager()
@@ -166,6 +169,59 @@ def _background(cells: str, colour: dict[str, float]) -> CellFormat:
     return {"range": cells, "format": {"backgroundColor": colour}}
 
 
+HIGHLIGHT_COLUMNS = ("fixture", "function", "input")
+
+
+def _is_colour(actual: dict[str, float], expected: dict[str, float]) -> bool:
+    """True if `actual` is `expected`, allowing for Sheets storing each channel in 8 bits.
+
+    Sheets omits channels that are 0, so a missing channel counts as 0.
+    """
+    return all(abs(actual.get(channel, 0.0) - value) < 0.01 for channel, value in expected.items())
+
+
+def read_backgrounds(
+    worksheet: gspread.Worksheet, last_row: int, last_col: int
+) -> dict[tuple[int, int], dict[str, float]]:
+    """Background colour of each cell from A1 to (last_row, last_col), keyed by (row, col).
+
+    Cells with no colour set map to {} or are missing.
+    """
+    cells = gspread.utils.absolute_range_name(
+        worksheet.title, f"A1:{gspread.utils.rowcol_to_a1(last_row, last_col)}"
+    )
+    sheet = worksheet.spreadsheet.fetch_sheet_metadata(
+        params={
+            "includeGridData": "true",
+            "ranges": cells,
+            "fields": "sheets(data(rowData(values(userEnteredFormat(backgroundColor)))))",
+        }
+    )
+    backgrounds: dict[tuple[int, int], dict[str, float]] = {}
+    for row, row_data in enumerate(sheet["sheets"][0]["data"][0].get("rowData", []), start=1):
+        for col, cell in enumerate(row_data.get("values", []), start=1):
+            backgrounds[(row, col)] = cell.get("userEnteredFormat", {}).get("backgroundColor", {})
+    return backgrounds
+
+
+def _highlight_formats(
+    headers: list[str],
+    backgrounds: dict[tuple[int, int], dict[str, float]],
+    row: int,
+    bad_column: str | None,
+) -> list[CellFormat]:
+    """Red for the row's bad cell; white for any other highlight cell an earlier run left red."""
+    formats = []
+    for column in HIGHLIGHT_COLUMNS:
+        col = headers.index(column) + 1
+        cell = gspread.utils.rowcol_to_a1(row, col)
+        if column == bad_column:
+            formats.append(_background(cell, RED))
+        elif _is_colour(backgrounds.get((row, col), {}), RED):
+            formats.append(_background(cell, WHITE))
+    return formats
+
+
 def process_worksheet(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[str, Any]:
     """Process all tests in a worksheet against the spreadsheet's service.
 
@@ -203,8 +259,23 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
     failed = 0
     details = []
 
+    backgrounds = read_backgrounds(worksheet, len(records) + 1, len(headers))
+
     for i, record in enumerate(records):
         row = i + 2
+        status_cell = gspread.utils.rowcol_to_a1(row, status_col)
+
+        if not any(str(value).strip() for column, value in record.items() if column != "status"):
+            if str(record["status"]).strip():
+                worksheet.update_cell(row, status_col, "")
+            formats = _highlight_formats(headers, backgrounds, row, None)
+            status_colour = backgrounds.get((row, status_col), {})
+            if _is_colour(status_colour, GREEN) or _is_colour(status_colour, RED):
+                formats.insert(0, _background(status_cell, WHITE))
+            if formats:
+                worksheet.batch_format(formats)
+            continue
+
         test_name = record["test_name"]
         fixture = str(record["fixture"]).strip() or None
         function = str(record["function"])
@@ -227,18 +298,14 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
             captured_output = ""
         duration_ms = (time.perf_counter() - start) * 1000
 
-        # Update sheet. Clear the row's colours from the previous run, colour the
-        # status cell, then colour the cell that caused the error, if any.
-        worksheet.update_cell(row, status_col, "PASS" if success else "FAIL")
-        a1 = gspread.utils.rowcol_to_a1
-        formats = [
-            _background(f"{a1(row, 1)}:{a1(row, len(headers))}", WHITE),
-            _background(a1(row, status_col), GREEN if success else RED),
-        ]
-        if bad_column is not None:
-            formats.append(_background(a1(row, headers.index(bad_column) + 1), RED))
-        worksheet.batch_format(formats)
+        worksheet.batch_format(
+            [
+                _background(status_cell, GREEN if success else RED),
+                *_highlight_formats(headers, backgrounds, row, bad_column),
+            ]
+        )
 
+        logger.info("Row %d %s: %s", row, test_name, message)
         if success:
             passed += 1
         else:
@@ -252,7 +319,7 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
                 "function": function,
                 "input": input_val,
                 "expected": expected,
-                "actual": actual,
+                "actual": str(actual),
                 "passed": success,
                 "status": status,
                 "captured_output": captured_output,
@@ -264,7 +331,7 @@ def _process_rows(worksheet: gspread.Worksheet, service: ServiceConfig) -> dict[
     return {
         "passed": passed,
         "failed": failed,
-        "total": len(records),
+        "total": passed + failed,
         "worksheet_name": worksheet.title,
         "commit_id": commit_id,
         "details": details,

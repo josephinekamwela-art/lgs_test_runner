@@ -15,7 +15,6 @@ SDK = ServiceConfig("SDK", "git@github.com:org/sdk.git", "sdk", {"client": "sdk.
 REPO = PreparedRepo(ModuleType("sdk"), Path("venv"), Path("repo"))
 
 # Columns: A test_name, B fixture, C function, D input, E expected, F status
-ROW_2 = "A2:F2"
 
 
 class FakeWorksheet:
@@ -41,6 +40,7 @@ def stub_setup_repo(monkeypatch: pytest.MonkeyPatch) -> None:
     """Stub out clone/install/import."""
     monkeypatch.setattr(executor.repo_manager, "setup_repo", lambda _service: REPO)
     monkeypatch.setattr(repo_manager.PreparedRepo, "get_commit_id", lambda self: "test-commit")
+    monkeypatch.setattr(executor, "read_backgrounds", lambda *_: {})
 
 
 def row() -> dict[str, Any]:
@@ -74,11 +74,11 @@ def test_rows_run_against_the_config_service(monkeypatch: pytest.MonkeyPatch) ->
 
     assert seen == [SDK, SDK]
     assert result["passed"] == 2
-    assert ws.cells == {(2, 6): "PASS", (3, 6): "PASS"}
+    assert ws.cells == {}
+    assert ws.formats == [("F2", GREEN), ("F3", GREEN)]
 
 
-def test_passing_row_clears_old_colours(monkeypatch: pytest.MonkeyPatch) -> None:
-    # A rerun after fixing a bad cell: the row is reset, then the status goes green.
+def test_passing_row_colours_only_status(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
         executor,
         "run_test",
@@ -93,7 +93,7 @@ def test_passing_row_clears_old_colours(monkeypatch: pytest.MonkeyPatch) -> None
     ws = FakeWorksheet([row()])
     executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
 
-    assert ws.formats == [(ROW_2, WHITE), ("F2", GREEN)]
+    assert ws.formats == [("F2", GREEN)]
 
 
 def test_wrong_answer_colours_only_status(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -112,8 +112,8 @@ def test_wrong_answer_colours_only_status(monkeypatch: pytest.MonkeyPatch) -> No
 
     executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
 
-    assert ws.cells == {(2, 6): "FAIL"}
-    assert ws.formats == [(ROW_2, WHITE), ("F2", RED)]
+    assert ws.cells == {}
+    assert ws.formats == [("F2", RED)]
 
 
 def test_unresolved_function_colours_function_cell(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -126,7 +126,7 @@ def test_unresolved_function_colours_function_cell(monkeypatch: pytest.MonkeyPat
     result = executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
 
     assert result["details"][0]["message"].startswith("ERROR: function not found:")
-    assert ws.formats == [(ROW_2, WHITE), ("F2", RED), ("C2", RED)]
+    assert ws.formats == [("F2", RED), ("C2", RED)]
 
 
 def test_input_not_matching_parameters_colours_input_cell(
@@ -150,7 +150,7 @@ def test_input_not_matching_parameters_colours_input_cell(
 
     assert called == []
     assert result["details"][0]["message"].startswith("ERROR: invalid input:")
-    assert ws.formats == [(ROW_2, WHITE), ("F2", RED), ("D2", RED)]
+    assert ws.formats == [("F2", RED), ("D2", RED)]
 
 
 def test_error_inside_function_is_an_ordinary_fail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -166,7 +166,7 @@ def test_error_inside_function_is_an_ordinary_fail(monkeypatch: pytest.MonkeyPat
     result = executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
 
     assert result["details"][0]["message"] == "ERROR: bug inside the SDK"
-    assert ws.formats == [(ROW_2, WHITE), ("F2", RED)]
+    assert ws.formats == [("F2", RED)]
 
 
 def test_error_matching_expected_message_passes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,7 +188,7 @@ def test_error_matching_expected_message_passes(monkeypatch: pytest.MonkeyPatch)
     result = executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
 
     assert result["passed"] == 1
-    assert ws.formats == [(ROW_2, WHITE), ("F2", GREEN)]
+    assert ws.formats == [("F2", GREEN)]
 
 
 def test_unknown_fixture_colours_fixture_cell() -> None:
@@ -197,7 +197,7 @@ def test_unknown_fixture_colours_fixture_cell() -> None:
     result = executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
 
     assert result["details"][0]["message"].startswith("ERROR: unknown fixture 'clinet'")
-    assert ws.formats == [(ROW_2, WHITE), ("F2", RED), ("B2", RED)]
+    assert ws.formats == [("F2", RED), ("B2", RED)]
 
 
 def test_unexpected_exception_returns_error_status(monkeypatch):
@@ -235,3 +235,64 @@ def test_passing_row_captures_stdout_and_stderr(monkeypatch):
 
     assert detail["status"] == "PASS"
     assert detail["captured_output"] == "hello from stdout\nnote from stderr\n"
+
+
+SHEETS_RED = {"red": 0.9490196, "green": 0.69803923, "blue": 0.69803923}
+
+
+def test_cell_left_red_by_earlier_run_turns_white_when_fixed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(executor, "read_backgrounds", lambda *_: {(2, 3): SHEETS_RED})
+    monkeypatch.setattr(
+        executor,
+        "run_test",
+        lambda *_: {
+            "passed": True,
+            "message": "PASS",
+            "actual": 1,
+            "status": "PASS",
+            "captured_output": "",
+        },
+    )
+    ws = FakeWorksheet([row()])
+
+    executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
+
+    assert ws.formats == [("F2", GREEN), ("C2", WHITE)]
+
+
+def test_empty_rows_are_not_run_and_their_old_result_is_cleared(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ran: list[int] = []
+
+    def fake_run_test(*_: Any) -> executor.TestOutcome:
+        ran.append(1)
+        return {
+            "passed": True,
+            "message": "PASS",
+            "actual": 1,
+            "status": "PASS",
+            "captured_output": "",
+        }
+
+    monkeypatch.setattr(executor, "run_test", fake_run_test)
+    monkeypatch.setattr(
+        executor, "read_backgrounds", lambda *_: {(3, 3): SHEETS_RED, (3, 6): SHEETS_RED}
+    )
+    empty = {column: "" for column in row()}
+    ws = FakeWorksheet([row(), {**empty, "status": "FAIL"}, empty, row()])
+
+    result = executor.process_worksheet(ws, SDK)  # type: ignore[arg-type]
+
+    assert len(ran) == 2
+    assert result["total"] == 2
+    assert ws.cells == {(3, 6): ""}
+    assert ws.formats == [("F2", GREEN), ("F3", WHITE), ("C3", WHITE), ("F5", GREEN)]
+
+
+def test_is_colour_matches_sheets_rounded_colours() -> None:
+    assert executor._is_colour(SHEETS_RED, RED)
+    assert not executor._is_colour(SHEETS_RED, GREEN)
+    assert not executor._is_colour({}, RED)
